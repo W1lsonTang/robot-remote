@@ -275,10 +275,12 @@ navigator.serial?.addEventListener('disconnect', e => {
 // The module's GATT table is malformed (FFE3's value handle lies past the FFE1 service's
 // end handle), so Windows drops FFE3; Android Chrome / iOS Bluefy still see it.
 // 0xFFF0 (write FFF1, notify FFF4) is Makeblock's single-mode module; 0xFFE0 is HM-10 style.
-const BLE_SERVICES = [0xffe1, 0xfff0, 0xffe0];
-const short = c => c.uuid.slice(4, 8);
+const U = s => `0000${s}-0000-1000-8000-00805f9b34fb`;   // full UUID strings work in every Web Bluetooth browser (Bluefy too)
+const BLE_SERVICES = ['ffe1', 'fff0', 'ffe0'].map(U);
+const short = c => String(c.uuid).toLowerCase().slice(4, 8);
 const TX_PRIORITY = ['ffe3', 'fff1', 'ffe1'];
 const RX_PRIORITY = ['ffe2', 'fff4', 'ffe1'];
+const errText = e => (e && (e.message || e.name)) || String(e);
 
 async function connectBLE() {
   if (!navigator.bluetooth) {
@@ -290,61 +292,77 @@ async function connectBLE() {
         ? '網頁藍牙只能在 HTTPS 網址使用，請改用 https:// 開頭的網址'
         : '此瀏覽器不支援網頁藍牙。Android 請用 Chrome（不要在 LINE、微信等 app 內開啟），電腦請用 Chrome 或 Edge');
   }
-  // Phones see dozens of BLE devices nearby, so only list robot-like ones.
-  const device = await navigator.bluetooth.requestDevice({
-    filters: [{ namePrefix: 'Makeblock' }, { services: [0xffe0] }, { services: [0xfff0] }],
-    optionalServices: BLE_SERVICES,
-  });
-  setStatus(`正在連接 ${device.name || '藍牙裝置'}…`, false);
-  const server = await device.gatt.connect();
+  let step = '選擇裝置';
+  let device;
+  try {
+    // Phones see dozens of BLE devices nearby, so only list robot-like ones.
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'Makeblock' }, { services: [U('ffe0')] }, { services: [U('fff0')] }],
+      optionalServices: BLE_SERVICES,
+    });
+    step = '連接';
+    setStatus(`正在連接 ${device.name || '藍牙裝置'}…`, false);
+    const server = await device.gatt.connect();
 
-  const chars = [];
-  let sawMakeblock = false;
-  for (const svc of await server.getPrimaryServices().catch(() => [])) {
-    if (svc.uuid.startsWith('0000ffe1')) sawMakeblock = true;
-    for (const c of await svc.getCharacteristics().catch(() => [])) chars.push(c);
+    step = '讀取服務';
+    const chars = [];
+    let sawMakeblock = false;
+    for (const uuid of BLE_SERVICES) {
+      let svc;
+      try { svc = await server.getPrimaryService(uuid); } catch { continue; }   // not on this module
+      if (uuid === U('ffe1')) sawMakeblock = true;
+      try { chars.push(...await svc.getCharacteristics()); } catch {}
+    }
+    const can = (c, ...ks) => ks.some(k => c.properties && c.properties[k]);
+    const pick = (prio, ...ks) => {
+      for (const id of prio) { const c = chars.find(c => short(c) === id && can(c, ...ks)); if (c) return c; }
+      return null;
+    };
+    const tx = pick(TX_PRIORITY, 'write', 'writeWithoutResponse');
+    const rx = pick(RX_PRIORITY, 'notify', 'indicate');
+    if (!tx) {
+      const found = chars.map(short).join(', ') || '無';
+      throw new Error(sawMakeblock
+        ? `找到 Makeblock 藍牙模組，但看不到它的寫入通道 FFE3（找到的特徵：${found}）。Windows 有這個已知問題，請改用 Android 的 Chrome 或 iPhone 的 Bluefy`
+        : `這個藍牙裝置沒有可寫入的串口特徵（找到的特徵：${found}），可能不是機器人的藍牙模組`);
+    }
+
+    step = '開啟通知';
+    if (rx) {
+      const dec = new TextDecoder();
+      rx.addEventListener('characteristicvaluechanged', e => onData(dec.decode(e.target.value, { stream: true })));
+      await rx.startNotifications().catch(() => {});
+    }
+
+    // BLE writes must be serialized and at most 20 bytes each.
+    const noResp = can(tx, 'writeWithoutResponse') && typeof tx.writeValueWithoutResponse === 'function';
+    let chain = Promise.resolve(), pending = 0;
+    const bleSend = line => {
+      if (pending > 3) return Promise.resolve();   // drop keep-alives if the link is backed up
+      pending++;
+      const data = enc.encode(line + '\n');
+      chain = chain.then(async () => {
+        for (let i = 0; i < data.length; i += 20) {
+          const chunk = data.slice(i, i + 20);
+          if (noResp) await tx.writeValueWithoutResponse(chunk);
+          else await tx.writeValue(chunk);
+        }
+      }).catch(() => {}).finally(() => pending--);
+      return chain;
+    };
+
+    device.addEventListener('gattserverdisconnected', () => { if (link?.type === 'ble') onDisconnected('藍牙連接中斷'); });
+    link = { type: 'ble', send: bleSend, close: async () => device.gatt.connected && device.gatt.disconnect() };
+    setStatus(`已連接（藍牙 · ${device.name || '未命名'}）`, true);
+    refreshUI();
+    send('V' + $('speed').value);
+    send('G');   // BLE connect doesn't reset the board, so ask for parameters directly
+  } catch (e) {
+    if (e && e.name === 'NotFoundError' && step === '選擇裝置') throw e;   // user closed the chooser
+    try { device?.gatt?.connected && device.gatt.disconnect(); } catch {}
+    const err = new Error(`藍牙「${step}」這一步失敗：${errText(e)}`);
+    throw err;
   }
-  const pick = (prio, ok) => {
-    for (const id of prio) { const c = chars.find(c => short(c) === id && ok(c.properties)); if (c) return c; }
-    return null;
-  };
-  const tx = pick(TX_PRIORITY, p => p.write || p.writeWithoutResponse);
-  const rx = pick(RX_PRIORITY, p => p.notify || p.indicate);
-  if (!tx) {
-    device.gatt.disconnect();
-    throw new Error(sawMakeblock
-      ? '找到 Makeblock 藍牙模組，但這台裝置看不到它的寫入通道 FFE3（Windows 的已知問題）。請改用 Android 的 Chrome 或 iPhone 的 Bluefy 開啟這個網頁'
-      : '這個藍牙裝置沒有可寫入的串口特徵，可能不是機器人的藍牙模組');
-  }
-
-  if (rx) {
-    const dec = new TextDecoder();
-    rx.addEventListener('characteristicvaluechanged', e => onData(dec.decode(e.target.value, { stream: true })));
-    await rx.startNotifications().catch(() => {});
-  }
-
-  // BLE writes must be serialized and at most 20 bytes each.
-  let chain = Promise.resolve(), pending = 0;
-  const bleSend = line => {
-    if (pending > 3) return Promise.resolve();   // drop keep-alives if the link is backed up
-    pending++;
-    const data = enc.encode(line + '\n');
-    chain = chain.then(async () => {
-      for (let i = 0; i < data.length; i += 20) {
-        const chunk = data.slice(i, i + 20);
-        if (tx.properties.writeWithoutResponse) await tx.writeValueWithoutResponse(chunk);
-        else await tx.writeValue(chunk);
-      }
-    }).catch(() => {}).finally(() => pending--);
-    return chain;
-  };
-
-  device.addEventListener('gattserverdisconnected', () => { if (link?.type === 'ble') onDisconnected('藍牙連接中斷'); });
-  link = { type: 'ble', send: bleSend, close: async () => device.gatt.connected && device.gatt.disconnect() };
-  setStatus(`已連接（藍牙 · ${device.name || '未命名'}）`, true);
-  refreshUI();
-  send('V' + $('speed').value);
-  send('G');   // BLE connect doesn't reset the board, so ask for parameters directly
 }
 
 // ---------------- Driving ----------------
@@ -385,7 +403,7 @@ $('speed').onchange = () => send('V' + $('speed').value);
 
 async function guarded(fn) {
   try { await fn(); }
-  catch (e) { if (e.name !== 'NotFoundError') setStatus('連接失敗：' + e.message, false); else if (!link) setStatus('未連接', false); }
+  catch (e) { if (!e || e.name !== 'NotFoundError') setStatus('連接失敗：' + errText(e), false); else if (!link) setStatus('未連接', false); }
 }
 $('usb').onclick = () => guarded(connectUSB);
 $('ble').onclick = () => guarded(connectBLE);
