@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot Control</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --fg:#1d2330; --muted:#6b7280; --accent:#2563eb; --stop:#dc2626; --ok:#16a34a; --line:#d9dde3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1c2029; --fg:#e8eaee; --muted:#9aa3b2; --accent:#3b82f6; --stop:#ef4444; --ok:#22c55e; --line:#2d3340; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; display:flex; justify-content:center; padding:24px 16px; }
+  main { width:100%; max-width:420px; display:grid; gap:16px; align-items:start; }
+  @media (min-width: 900px) {
+    main { max-width:1040px; grid-template-columns:400px 1fr; }
+    .col-left { grid-column:1; }
+    .col-right { grid-column:2; grid-row:1 / span 2; }
+    #params { display:grid; grid-template-columns:1fr 1fr; column-gap:24px; }
+    #paramsAdv { display:grid; grid-template-columns:1fr 1fr; column-gap:24px; }
+    canvas { height:260px !important; }
+  }
+  section { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  #status { color:var(--muted); font-size:14px; margin-bottom:16px; }
+  #status.on { color:var(--ok); }
+  button { font:inherit; border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:12px; cursor:pointer; touch-action:none; user-select:none; padding:10px; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  #disc { width:100%; }
+  .pad { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin:20px 0; }
+  .pad button { aspect-ratio:1; font-size:28px; }
+  .pad button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .pad .stop { background:var(--stop); color:#fff; border-color:var(--stop); font-size:16px; font-weight:600; }
+  label { display:flex; justify-content:space-between; font-size:14px; color:var(--muted); }
+  input[type=range] { width:100%; }
+  .hint { font-size:13px; color:var(--muted); margin:12px 0 0; }
+  progress { width:100%; height:10px; margin-top:12px; }
+  #flashLog { font:12px/1.5 ui-monospace, monospace; color:var(--muted); margin-top:8px; white-space:pre-wrap; min-height:1.5em; }
+  #flashLog.err { color:var(--stop); }
+  #flashLog.ok { color:var(--ok); }
+  .file { font-size:14px; color:var(--muted); margin-top:10px; display:block; }
+  [hidden] { display:none !important; }
+  :root { --c1:#2563eb; --c2:#ea580c; --grid:#e5e7eb; }
+  @media (prefers-color-scheme: dark) { :root { --c1:#60a5fa; --c2:#fb923c; --grid:#2d3340; } }
+  fieldset { border:none; padding:0; margin:0; min-width:0; }
+  fieldset:disabled { opacity:.5; }
+  .seg { display:grid; grid-template-columns:1fr 1fr; gap:0; margin-bottom:14px; }
+  .seg button { border-radius:0; }
+  .seg button:first-child { border-radius:12px 0 0 12px; }
+  .seg button:last-child { border-radius:0 12px 12px 0; }
+  .seg button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .param { margin-bottom:12px; }
+  .param .top { display:flex; justify-content:space-between; align-items:center; font-size:14px; gap:8px; }
+  .param input[type=number] { width:84px; font:inherit; font-size:14px; padding:4px 6px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); text-align:right; }
+  .param .sub { font-size:12px; color:var(--muted); }
+  details { margin:4px 0 14px; font-size:14px; }
+  summary { cursor:pointer; color:var(--muted); margin-bottom:10px; }
+  .row3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .row3 button { font-size:14px; padding:8px 4px; }
+  .chartHead { display:flex; justify-content:space-between; align-items:center; margin:18px 0 6px; font-size:14px; }
+  .chartHead label { gap:6px; align-items:center; color:var(--fg); }
+  canvas { width:100%; height:180px; display:block; border:1px solid var(--line); border-radius:10px; }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
+  .legend i { display:inline-block; width:14px; height:3px; vertical-align:middle; margin-right:4px; border-radius:2px; }
+  #stats { font:13px/1.5 ui-monospace, monospace; margin-top:6px; min-height:1.5em; }
+  #tuneMsg { font-size:13px; color:var(--ok); min-height:1.3em; margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="col-left">
+    <h1>Ultimate 2.0 遙控</h1>
+    <div id="status">未連接</div>
+    <div class="row" id="connectRow">
+      <button id="usb" class="primary">USB 連接</button>
+      <button id="ble" class="primary">藍牙連接</button>
+    </div>
+    <button id="disc" hidden>中斷連接</button>
+
+    <div class="pad">
+      <span></span><button data-cmd="F" disabled>▲</button><span></span>
+      <button data-cmd="L" disabled>◀</button><button data-cmd="S" class="stop" disabled>STOP</button><button data-cmd="R" disabled>▶</button>
+      <span></span><button data-cmd="B" disabled>▼</button><span></span>
+    </div>
+
+    <label>速度 <span id="speedVal">150</span></label>
+    <input id="speed" type="range" min="60" max="255" value="150" disabled>
+    <p class="hint">按住按鈕或方向鍵 / WASD 移動，放開即停，空白鍵急停。需要 Chrome 或 Edge。</p>
+  </section>
+
+  <section class="col-right">
+    <h2>PID 調參</h2>
+    <fieldset id="tuneSet" disabled>
+      <div class="seg"><button id="modePid" class="on">PID 閉環</button><button id="modeOpen">開環（無 PID）</button></div>
+      <div id="params"></div>
+      <details><summary>前饋參數（進階）</summary><div id="paramsAdv"></div></details>
+      <div class="row3">
+        <button id="tRead">讀取</button>
+        <button id="tSave" class="primary">儲存到機器人</button>
+        <button id="tReset">恢復預設</button>
+      </div>
+      <div id="tuneMsg"></div>
+      <div class="chartHead"><span>即時速度（counts/s）</span><label><input type="checkbox" id="telem"> 顯示</label></div>
+    </fieldset>
+    <canvas id="chart"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--c1)"></i>左輪</span>
+      <span><i style="background:var(--c2)"></i>右輪</span>
+      <span><i style="background:var(--muted)"></i>目標（虛線）</span>
+    </div>
+    <div id="stats"></div>
+    <p class="hint">調整後立即生效，但重開機會恢復，按「儲存到機器人」才會保留。<br>
+      直走會歪：先在地上按住「前」，往右偏就把直線修正調成負的，往左偏就調成正的，每次改 0.01 左右。<br>
+      曲線一直上下抖：降低 Kp；速度追不上目標：提高 Ki。</p>
+  </section>
+
+  <section class="col-left">
+    <h2>燒錄韌體（USB）</h2>
+    <button id="flashBtn" style="width:100%">燒錄內建韌體</button>
+    <label class="file">或選擇 .hex 檔 <input id="hexFile" type="file" accept=".hex"></label>
+    <progress id="flashProg" value="0" max="1" hidden></progress>
+    <div id="flashLog"></div>
+  </section>
+</main>
+
+<script src="firmware.js"></script>
+<script>
+/*
+ * Robot control page — no server needed, open this file directly in Chrome or Edge.
+ *
+ *  - Transport: a `link` object with send(line)/close(), backed either by
+ *    Web Serial (USB, COM port) or Web Bluetooth (BLE module on the robot).
+ *  - Protocol: plain text lines, see the header of firmware/robot_drive/robot_drive.ino.
+ *  - Driving: while a direction is held, the command is resent every 150 ms;
+ *    the firmware stops the motors if nothing arrives for 400 ms (safety).
+ *  - Tuning: sliders send K… commands; "D …" telemetry lines feed the chart.
+ *  - Flashing: STK500v2 (the ATmega2560 bootloader protocol) over Web Serial,
+ *    using the hex embedded in firmware.js or a user-chosen .hex file.
+ */
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const padBtns = [...document.querySelectorAll('.pad button')];
+
+let link = null;        // { type: 'usb' | 'ble', send(line), close() }
+let flashing = false;
+let current = null, repeatTimer = null;
+
+// ---------------- UI state ----------------
+function setStatus(text, on) { $('status').textContent = text; $('status').classList.toggle('on', !!on); }
+
+function refreshUI() {
+  const canDrive = !!link && !flashing;
+  padBtns.forEach(b => b.disabled = !canDrive);
+  $('speed').disabled = !canDrive;
+  $('connectRow').hidden = !!link;
+  $('disc').hidden = !link;
+  $('disc').disabled = flashing;
+  $('usb').disabled = $('ble').disabled = flashing;
+  $('flashBtn').disabled = $('hexFile').disabled = flashing;
+  $('tuneSet').disabled = !canDrive;
+  if (!link) { $('telem').checked = false; }
+}
+
+function flashLog(msg, cls = '') { $('flashLog').textContent = msg; $('flashLog').className = cls; }
+
+// ---------------- Sending ----------------
+function send(line) {
+  if (!link || flashing) return Promise.resolve();
+  return link.send(line).catch(() => {});
+}
+
+let rxLine = '';
+function onData(chunk) {
+  rxLine += chunk;
+  let i;
+  while ((i = rxLine.indexOf('\n')) >= 0) {
+    handleRobotLine(rxLine.slice(0, i).trim());
+    rxLine = rxLine.slice(i + 1);
+  }
+  if (rxLine.length > 256) rxLine = '';
+}
+
+function handleRobotLine(line) {
+  if (line.startsWith('READY')) {
+    setStatus(`已連接（${link?.type === 'ble' ? '藍牙' : 'USB'}）· 就緒`, true);
+    send('G');                                   // board just reset: fetch its parameters
+    if ($('telem').checked) send('T1');
+  }
+  else if (line.startsWith('D ')) onTelemetry(line);
+  else if (line.startsWith('G ')) onParams(line);
+  else if (line === 'SAVED') tuneMsg('✓ 已儲存到機器人，重開機也會保留');
+  else if (line === 'PID' || line === 'OPENLOOP') {
+    $('modePid').classList.toggle('on', line === 'PID');
+    $('modeOpen').classList.toggle('on', line === 'OPENLOOP');
+  }
+}
+
+function onDisconnected(msg) {
+  if (!link) return;
+  const l = link;
+  link = null;
+  current = null;
+  clearInterval(repeatTimer);
+  padBtns.forEach(b => b.classList.remove('active'));
+  l.close().catch(() => {});
+  setStatus(msg, false);
+  refreshUI();
+}
+
+async function disconnect() {
+  stopMove();
+  await send('S');
+  const l = link;
+  link = null;
+  await l?.close().catch(() => {});
+  setStatus('未連接', false);
+  refreshUI();
+}
+
+// ---------------- USB (Web Serial) ----------------
+const serial = { port: null, reader: null, writer: null, rx: [], raw: false, closing: false };
+
+async function serialOpen() {
+  if (!('serial' in navigator)) throw new Error('此瀏覽器不支援 Web Serial，請用 Chrome 或 Edge');
+  if (!serial.port) serial.port = await navigator.serial.requestPort();
+  await serial.port.open({ baudRate: 115200 });
+  serial.writer = serial.port.writable.getWriter();
+  serial.reader = serial.port.readable.getReader();
+  serialReadLoop(serial.reader);
+}
+
+async function serialReadLoop(reader) {
+  const dec = new TextDecoder();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (serial.raw) { for (const b of value) serial.rx.push(b); continue; }
+      onData(dec.decode(value, { stream: true }));
+    }
+  } catch (_) {}
+  if (!serial.closing && link?.type === 'usb') onDisconnected('USB 連接中斷');
+}
+
+async function serialClose() {
+  serial.closing = true;
+  try { await serial.reader?.cancel(); } catch (_) {}
+  try { serial.reader?.releaseLock(); } catch (_) {}
+  try { serial.writer?.releaseLock(); } catch (_) {}
+  try { await serial.port?.close(); } catch (_) {}
+  serial.reader = serial.writer = null;
+  serial.closing = false;
+}
+
+async function connectUSB() {
+  await serialOpen();
+  link = { type: 'usb', send: l => serial.writer.write(enc.encode(l + '\n')), close: serialClose };
+  setStatus('已連接（USB）· 等待板子重啟…', true);
+  refreshUI();
+  setTimeout(() => send('V' + $('speed').value), 2000); // opening the port resets the board
+}
+
+navigator.serial?.addEventListener('disconnect', e => {
+  if (e.target === serial.port) { serial.port = null; onDisconnected('USB 已拔除'); }
+});
+
+// ---------------- Bluetooth (Web Bluetooth / BLE) ----------------
+// Makeblock BLE module ("Makeblock_LE"): service 0xFFE1 (write 0xFFE3, notify 0xFFE2).
+// Its service 0xFFE4 / char 0xFFE5 is the board's RESET line (Makeblock app toggles it to
+// enter the bootloader) — never send data there.
+// The module's GATT table is malformed (FFE3's value handle lies past the FFE1 service's
+// end handle), so Windows drops FFE3; Android Chrome / iOS Bluefy still see it.
+// 0xFFF0 (write FFF1, notify FFF4) is Makeblock's single-mode module; 0xFFE0 is HM-10 style.
+const BLE_SERVICES = [0xffe1, 0xfff0, 0xffe0];
+const short = c => c.uuid.slice(4, 8);
+const TX_PRIORITY = ['ffe3', 'fff1', 'ffe1'];
+const RX_PRIORITY = ['ffe2', 'fff4', 'ffe1'];
+
+async function connectBLE() {
+  if (!navigator.bluetooth) throw new Error('此瀏覽器不支援 Web Bluetooth，請用 Chrome 或 Edge');
+  // Phones see dozens of BLE devices nearby, so only list robot-like ones.
+  const device = await navigator.bluetooth.requestDevice({
+    filters: [{ namePrefix: 'Makeblock' }, { services: [0xffe0] }, { services: [0xfff0] }],
+    optionalServices: BLE_SERVICES,
+  });
+  setStatus(`正在連接 ${device.name || '藍牙裝置'}…`, false);
+  const server = await device.gatt.connect();
+
+  const chars = [];
+  let sawMakeblock = false;
+  for (const svc of await server.getPrimaryServices().catch(() => [])) {
+    if (svc.uuid.startsWith('0000ffe1')) sawMakeblock = true;
+    for (const c of await svc.getCharacteristics().catch(() => [])) chars.push(c);
+  }
+  const pick = (prio, ok) => {
+    for (const id of prio) { const c = chars.find(c => short(c) === id && ok(c.properties)); if (c) return c; }
+    return null;
+  };
+  const tx = pick(TX_PRIORITY, p => p.write || p.writeWithoutResponse);
+  const rx = pick(RX_PRIORITY, p => p.notify || p.indicate);
+  if (!tx) {
+    device.gatt.disconnect();
+    throw new Error(sawMakeblock
+      ? '找到 Makeblock 藍牙模組，但這台裝置看不到它的寫入通道 FFE3（Windows 的已知問題）。請改用 Android 的 Chrome 或 iPhone 的 Bluefy 開啟這個網頁'
+      : '這個藍牙裝置沒有可寫入的串口特徵，可能不是機器人的藍牙模組');
+  }
+
+  if (rx) {
+    const dec = new TextDecoder();
+    rx.addEventListener('characteristicvaluechanged', e => onData(dec.decode(e.target.value, { stream: true })));
+    await rx.startNotifications().catch(() => {});
+  }
+
+  // BLE writes must be serialized and at most 20 bytes each.
+  let chain = Promise.resolve(), pending = 0;
+  const bleSend = line => {
+    if (pending > 3) return Promise.resolve();   // drop keep-alives if the link is backed up
+    pending++;
+    const data = enc.encode(line + '\n');
+    chain = chain.then(async () => {
+      for (let i = 0; i < data.length; i += 20) {
+        const chunk = data.slice(i, i + 20);
+        if (tx.properties.writeWithoutResponse) await tx.writeValueWithoutResponse(chunk);
+        else await tx.writeValue(chunk);
+      }
+    }).catch(() => {}).finally(() => pending--);
+    return chain;
+  };
+
+  device.addEventListener('gattserverdisconnected', () => { if (link?.type === 'ble') onDisconnected('藍牙連接中斷'); });
+  link = { type: 'ble', send: bleSend, close: async () => device.gatt.connected && device.gatt.disconnect() };
+  setStatus(`已連接（藍牙 · ${device.name || '未命名'}）`, true);
+  refreshUI();
+  send('V' + $('speed').value);
+  send('G');   // BLE connect doesn't reset the board, so ask for parameters directly
+}
+
+// ---------------- Driving ----------------
+function startMove(cmd) {
+  if (cmd === 'S') { stopMove(); return; }
+  if (current === cmd) return;
+  current = cmd;
+  padBtns.forEach(b => b.classList.toggle('active', b.dataset.cmd === cmd));
+  send(cmd);
+  clearInterval(repeatTimer);
+  repeatTimer = setInterval(() => send(cmd), 150); // keep-alive for the firmware's 400 ms timeout
+}
+
+function stopMove() {
+  current = null;
+  clearInterval(repeatTimer);
+  padBtns.forEach(b => b.classList.remove('active'));
+  send('S');
+}
+
+padBtns.forEach(b => {
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); startMove(b.dataset.cmd); });
+  b.addEventListener('pointerup', stopMove);
+  b.addEventListener('pointercancel', stopMove);
+});
+
+const keyMap = { ArrowUp:'F', KeyW:'F', ArrowDown:'B', KeyS:'B', ArrowLeft:'L', KeyA:'L', ArrowRight:'R', KeyD:'R', Space:'S' };
+addEventListener('keydown', e => {
+  if (e.target.matches?.('input[type=number], input[type=range], input[type=file]')) return;  // arrow keys adjust inputs, not the robot
+  const c = keyMap[e.code];
+  if (c && link && !flashing) { e.preventDefault(); startMove(c); }
+});
+addEventListener('keyup', e => { if (keyMap[e.code] === current) stopMove(); });
+addEventListener('blur', () => { if (current) stopMove(); });
+
+$('speed').oninput = () => { $('speedVal').textContent = $('speed').value; };
+$('speed').onchange = () => send('V' + $('speed').value);
+
+async function guarded(fn) {
+  try { await fn(); }
+  catch (e) { if (e.name !== 'NotFoundError') setStatus('連接失敗：' + e.message, false); else if (!link) setStatus('未連接', false); }
+}
+$('usb').onclick = () => guarded(connectUSB);
+$('ble').onclick = () => guarded(connectBLE);
+$('disc').onclick = disconnect;
+
+// ---------------- PID tuning ----------------
+const PARAMS = [
+  { key: 'Kt', cmd: v => 'Kt' + v, label: '直線修正 trim', sub: '正 = 左輪快（往右偏）；負 = 右輪快（往左偏）', min: -0.2, max: 0.2, step: 0.005 },
+  { key: 'Kp', cmd: v => 'Kp' + v, label: 'Kp 比例', sub: '反應速度；太大會抖', min: 0, max: 1.5, step: 0.01 },
+  { key: 'Ki', cmd: v => 'Ki' + v, label: 'Ki 積分', sub: '消除穩態誤差；太大會過衝', min: 0, max: 4, step: 0.05 },
+  { key: 'Kd', cmd: v => 'Kd' + v, label: 'Kd 微分', sub: '抑制過衝；通常保持 0', min: 0, max: 0.05, step: 0.001 },
+  { key: 'Ks', cmd: v => 'Ks' + v, label: 'Ks 左右同步', sub: '讓兩邊走的距離一致', min: 0, max: 2, step: 0.05 },
+  { key: 'maxCps', cmd: v => 'Kx' + v, label: '最高速', sub: 'V255 對應的 counts/s；地上走不到就調低', min: 300, max: 1400, step: 10 },
+];
+const ADV = [
+  { key: 'Lo', side: 'L', label: '左輪 起動 PWM', min: 0, max: 80, step: 0.5 },
+  { key: 'Ls', side: 'L', label: '左輪 斜率', min: 0.05, max: 0.4, step: 0.001 },
+  { key: 'Ro', side: 'R', label: '右輪 起動 PWM', min: 0, max: 80, step: 0.5 },
+  { key: 'Rs', side: 'R', label: '右輪 斜率', min: 0.05, max: 0.4, step: 0.001 },
+];
+const vals = {};
+const inputs = {};
+const sendTimers = {};
+
+function paramCommand(p) {
+  if (p.side) return `K${p.side}${vals[p.side + 'o']} ${vals[p.side + 's']}`;
+  return p.cmd(vals[p.key]);
+}
+
+function buildParam(p, container) {
+  const div = document.createElement('div');
+  div.className = 'param';
+  div.innerHTML = `<div class="top"><span>${p.label}</span><input type="number" min="${p.min}" max="${p.max}" step="${p.step}"></div>
+    <input type="range" min="${p.min}" max="${p.max}" step="${p.step}">${p.sub ? `<div class="sub">${p.sub}</div>` : ''}`;
+  const num = div.querySelector('input[type=number]'), rng = div.querySelector('input[type=range]');
+  const apply = (v, from) => {
+    v = Math.round(v / p.step) * p.step;
+    v = +v.toFixed(4);
+    vals[p.key] = v;
+    if (from !== num) num.value = v;
+    if (from !== rng) rng.value = v;
+    clearTimeout(sendTimers[p.key]);
+    sendTimers[p.key] = setTimeout(() => send(paramCommand(p)), 120);
+  };
+  rng.addEventListener('input', () => apply(+rng.value, rng));
+  num.addEventListener('change', () => { if (num.value !== '') apply(+num.value, num); });
+  inputs[p.key] = { num, rng };
+  container.appendChild(div);
+}
+PARAMS.forEach(p => buildParam(p, $('params')));
+ADV.forEach(p => buildParam(p, $('paramsAdv')));
+
+function onParams(line) {
+  for (const kv of line.slice(2).split(' ')) {
+    const [k, v] = kv.split('=');
+    if (inputs[k] && v !== undefined && !isNaN(+v)) {
+      vals[k] = +v;
+      inputs[k].num.value = +v;
+      inputs[k].rng.value = +v;
+    }
+  }
+}
+
+let msgTimer;
+function tuneMsg(text) {
+  $('tuneMsg').textContent = text;
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => $('tuneMsg').textContent = '', 4000);
+}
+
+$('tRead').onclick = () => { send('G'); tuneMsg('已從機器人讀取參數'); };
+$('tSave').onclick = () => send('W');
+$('tReset').onclick = () => { send('Z'); tuneMsg('已恢復內建預設值（尚未儲存）'); };
+$('modePid').onclick = () => send('O0');
+$('modeOpen').onclick = () => send('O1');
+$('telem').onchange = () => { send($('telem').checked ? 'T1' : 'T0'); if (!$('telem').checked) $('stats').textContent = ''; };
+
+// telemetry: "D tgtL measL pwmL tgtR measR pwmR" at 50 Hz
+const HIST = 250;   // 5 s
+const hist = [];
+let chartDirty = false;
+
+function onTelemetry(line) {
+  const v = line.slice(2).split(' ').map(Number);
+  if (v.length !== 6 || v.some(isNaN)) return;
+  hist.push(v);
+  if (hist.length > HIST) hist.shift();
+  if (!chartDirty) { chartDirty = true; requestAnimationFrame(drawChart); }
+}
+
+function drawChart() {
+  chartDirty = false;
+  const cv = $('chart'), dpr = devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+  const col = n => css.getPropertyValue(n).trim();
+
+  let lo = 0, hi = 100;
+  for (const r of hist) for (const i of [0, 1, 3, 4]) { lo = Math.min(lo, r[i]); hi = Math.max(hi, r[i]); }
+  const pad = (hi - lo) * 0.1; lo -= lo < 0 ? pad : 0; hi += pad;
+  const y = v => h - 6 - (v - lo) / (hi - lo) * (h - 12);
+  const x = i => i / (HIST - 1) * w;
+
+  ctx.strokeStyle = col('--grid'); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, y(0)); ctx.lineTo(w, y(0)); ctx.stroke();
+  ctx.fillStyle = col('--muted'); ctx.font = '11px system-ui';
+  ctx.fillText(Math.round(hi), 4, 12);
+
+  const off = HIST - hist.length;
+  const line = (idx, color, dash) => {
+    ctx.strokeStyle = color; ctx.lineWidth = dash ? 1.5 : 2; ctx.setLineDash(dash ? [5, 4] : []);
+    ctx.beginPath();
+    hist.forEach((r, i) => i ? ctx.lineTo(x(i + off), y(r[idx])) : ctx.moveTo(x(i + off), y(r[idx])));
+    ctx.stroke();
+  };
+  line(0, col('--c1'), true); line(3, col('--c2'), true);
+  line(1, col('--c1'), false); line(4, col('--c2'), false);
+  ctx.setLineDash([]);
+
+  const recent = hist.slice(-50).filter(r => r[0] !== 0 || r[3] !== 0);
+  if (recent.length > 10) {
+    const avg = i => recent.reduce((a, r) => a + r[i], 0) / recent.length;
+    const mL = avg(1), mR = avg(4), tL = avg(0), tR = avg(3);
+    const ratioErr = tL && tR ? ((mL / tL) / (mR / tR) - 1) * 100 : 0;
+    $('stats').textContent = `左 ${mL.toFixed(0)}/${tL.toFixed(0)}  右 ${mR.toFixed(0)}/${tR.toFixed(0)}  差 ${ratioErr.toFixed(1)}%  PWM ${avg(2).toFixed(0)}/${avg(5).toFixed(0)}`;
+  }
+}
+
+// ---------------- Flashing (STK500v2, ATmega2560 bootloader) ----------------
+const FLASH_MAX = 253952;  // 256 KB minus 8 KB bootloader
+const PAGE = 256;
+
+function parseHex(text) {
+  const mem = new Uint8Array(256 * 1024).fill(0xff);
+  let base = 0, max = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line[0] !== ':') throw new Error('不是有效的 Intel HEX 檔');
+    const b = line.slice(1).match(/../g).map(h => parseInt(h, 16));
+    if (b.reduce((a, x) => a + x, 0) & 0xff) throw new Error('HEX 檔校驗錯誤');
+    const [n, ah, al, type] = b, data = b.slice(4, 4 + n);
+    if (type === 0) { const a = base + ((ah << 8) | al); mem.set(data, a); max = Math.max(max, a + n); }
+    else if (type === 1) break;
+    else if (type === 2) base = ((data[0] << 8) | data[1]) << 4;
+    else if (type === 4) base = ((data[0] << 8) | data[1]) << 16;
+  }
+  if (!max) throw new Error('HEX 檔是空的');
+  if (max > FLASH_MAX) throw new Error('程式太大，超出 ATmega2560 可用空間');
+  return mem.slice(0, Math.ceil(max / PAGE) * PAGE);
+}
+
+let stkSeq = 0;
+async function stkCmd(body, timeout = 1000) {
+  stkSeq = (stkSeq + 1) & 0xff;
+  const msg = [0x1b, stkSeq, body.length >> 8, body.length & 0xff, 0x0e, ...body];
+  msg.push(msg.reduce((a, x) => a ^ x, 0));
+  await serial.writer.write(new Uint8Array(msg));
+  const resp = await stkRead(timeout);
+  if (resp[0] !== body[0]) throw new Error('bootloader 回應錯誤');
+  if (resp[1] !== 0) throw new Error('bootloader 回報錯誤 0x' + resp[1].toString(16));
+  return resp;
+}
+
+async function stkRead(timeout) {
+  const rx = serial.rx, end = performance.now() + timeout;
+  while (performance.now() < end) {
+    while (rx.length && rx[0] !== 0x1b) rx.shift();
+    if (rx.length >= 5) {
+      if (rx[4] !== 0x0e) { rx.shift(); continue; }
+      const len = (rx[2] << 8) | rx[3];
+      if (rx.length >= len + 6) {
+        const frame = rx.splice(0, len + 6);
+        if (frame.reduce((a, x) => a ^ x, 0) === 0) return Uint8Array.from(frame.slice(5, 5 + len));
+        continue;
+      }
+    }
+    await sleep(2);
+  }
+  throw new Error('timeout');
+}
+
+async function stkLoadAddress(byteAddr) {
+  const w = byteAddr >>> 1;  // word address; bit 31 = extended addressing for >128 KB parts
+  await stkCmd([0x06, 0x80 | ((w >>> 24) & 0x7f), (w >>> 16) & 0xff, (w >>> 8) & 0xff, w & 0xff]);
+}
+
+async function flash(hexText, label) {
+  const image = parseHex(hexText);
+  stopMove();
+  if (link?.type === 'ble') await disconnect();
+  if (!link) await connectUSB();
+
+  flashing = true;
+  refreshUI();
+  const prog = $('flashProg');
+  prog.hidden = false; prog.value = 0; prog.max = image.length * 2;
+  serial.raw = true;
+  try {
+    flashLog('重啟板子，進入 bootloader…');
+    await serial.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    await sleep(250);
+    await serial.port.setSignals({ dataTerminalReady: true, requestToSend: true });
+    await sleep(50);
+
+    let signedOn = false;
+    for (let i = 0; i < 15 && !signedOn; i++) {
+      serial.rx.length = 0;
+      try { await stkCmd([0x01], 250); signedOn = true; } catch (_) {}
+    }
+    if (!signedOn) throw new Error('bootloader 沒有回應，請確認選的是機器人的 COM 端口');
+
+    await stkCmd([0x10, 200, 100, 25, 32, 0, 0x53, 3, 0xac, 0x53, 0, 0]);  // enter programming mode
+
+    for (let a = 0; a < image.length; a += PAGE) {
+      const page = image.subarray(a, a + PAGE);
+      await stkLoadAddress(a);
+      await stkCmd([0x13, PAGE >> 8, PAGE & 0xff, 0xc1, 0x0a, 0x40, 0x4c, 0x20, 0, 0, ...page], 2000);
+      prog.value = a + PAGE;
+      flashLog(`寫入中 ${Math.round((a + PAGE) / image.length * 100)}%`);
+    }
+
+    for (let a = 0; a < image.length; a += PAGE) {
+      await stkLoadAddress(a);
+      const r = await stkCmd([0x14, PAGE >> 8, PAGE & 0xff, 0x20]);
+      for (let i = 0; i < PAGE; i++) {
+        if (r[2 + i] !== image[a + i]) throw new Error(`驗證失敗，位址 0x${(a + i).toString(16)}`);
+      }
+      prog.value = image.length + a + PAGE;
+      flashLog(`驗證中 ${Math.round((a + PAGE) / image.length * 100)}%`);
+    }
+
+    await stkCmd([0x11, 1, 1]);  // leave programming mode -> app starts
+    flashLog(`✓ 燒錄完成：${label}（${image.length} bytes）`, 'ok');
+  } finally {
+    serial.raw = false;
+    serial.rx.length = 0;
+    flashing = false;
+    refreshUI();
+    setStatus('已連接（USB）· 等待程式啟動…', true);
+    setTimeout(() => send('V' + $('speed').value), 1500);
+  }
+}
+
+async function guardedFlash(hex, label) {
+  try { await flash(hex, label); }
+  catch (e) { flashLog('✗ ' + (e.name === 'NotFoundError' ? '沒有選擇端口' : e.message), 'err'); }
+}
+
+if (window.FIRMWARE) {
+  $('flashBtn').textContent = `燒錄內建韌體（${FIRMWARE.built}）`;
+  $('flashBtn').onclick = () => guardedFlash(FIRMWARE.hex, FIRMWARE.name);
+} else {
+  $('flashBtn').disabled = true;
+  $('flashBtn').textContent = '找不到 firmware.js，請先執行 tools/build-firmware.ps1';
+}
+
+$('hexFile').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) await guardedFlash(await f.text(), f.name);
+};
+
+refreshUI();
+if (!window.FIRMWARE) $('flashBtn').disabled = true;
+</script>
+</body>
+</html>
