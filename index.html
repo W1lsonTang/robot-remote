@@ -277,7 +277,14 @@ navigator.serial?.addEventListener('disconnect', e => {
 // 0xFFF0 (write FFF1, notify FFF4) is Makeblock's single-mode module; 0xFFE0 is HM-10 style.
 const U = s => `0000${s}-0000-1000-8000-00805f9b34fb`;   // full UUID strings work in every Web Bluetooth browser (Bluefy too)
 const BLE_SERVICES = ['ffe1', 'fff0', 'ffe0'].map(U);
-const short = c => String(c.uuid).toLowerCase().slice(4, 8);
+// 16-bit id of a characteristic. Chrome gives full UUIDs ("0000ffe3-0000-1000-..."),
+// Bluefy may give short ones ("ffe3", "FFE3", "0xFFE3").
+const short = c => {
+  const u = String(c.uuid).toLowerCase().replace(/^0x/, "");
+  if (/^[0-9a-f]{4}$/.test(u)) return u;
+  if (/^[0-9a-f]{8}$/.test(u)) return u.slice(4);
+  return u.slice(4, 8);
+};
 const TX_PRIORITY = ['ffe3', 'fff1', 'ffe1'];
 const RX_PRIORITY = ['ffe2', 'fff4', 'ffe1'];
 const errText = e => (e && (e.message || e.name)) || String(e);
@@ -319,7 +326,7 @@ async function connectBLE() {
     const tx = pick(TX_PRIORITY, 'write', 'writeWithoutResponse');
     const rx = pick(RX_PRIORITY, 'notify', 'indicate');
     if (!tx) {
-      const found = chars.map(short).join(', ') || '無';
+      const found = chars.map(c => String(c.uuid)).join(', ') || '無';
       throw new Error(sawMakeblock
         ? `找到 Makeblock 藍牙模組，但看不到它的寫入通道 FFE3（找到的特徵：${found}）。Windows 有這個已知問題，請改用 Android 的 Chrome 或 iPhone 的 Bluefy`
         : `這個藍牙裝置沒有可寫入的串口特徵（找到的特徵：${found}），可能不是機器人的藍牙模組`);
