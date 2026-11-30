@@ -78,6 +78,7 @@
       <button id="usb" class="primary">USB 連接</button>
       <button id="ble" class="primary">藍牙連接</button>
     </div>
+    <label class="hint" id="bleAllRow" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="bleAll"> 藍牙清單顯示所有裝置（找不到 Makeblock_LE 時再勾選）</label>
     <button id="disc" hidden>中斷連接</button>
 
     <div class="pad">
@@ -302,9 +303,10 @@ async function connectBLE() {
   let step = '選擇裝置';
   let device;
   try {
-    // List every device: the Makeblock module advertises no service UUID, and on iOS its
-    // name may only arrive later, so a name/service filter can leave the chooser empty.
-    device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    // Default: only Makeblock modules. The module advertises no service UUID, so filter by name only.
+    device = await navigator.bluetooth.requestDevice($('bleAll').checked
+      ? { acceptAllDevices: true, optionalServices: BLE_SERVICES }
+      : { filters: [{ namePrefix: 'Makeblock' }], optionalServices: BLE_SERVICES });
     step = '連接';
     setStatus(`正在連接 ${device.name || '藍牙裝置'}…`, false);
     const server = await device.gatt.connect();
@@ -364,7 +366,7 @@ async function connectBLE() {
     send('G');   // BLE connect doesn't reset the board, so ask for parameters directly
   } catch (e) {
     if (e && e.name === 'NotFoundError' && step === '選擇裝置') throw e;   // user closed the chooser
-    if (step === '選擇裝置') throw new Error(`清單裡沒有選到裝置（${errText(e)}）。請確認車的電池已打開、藍牙模組的燈在閃（燈恆亮表示已被其他裝置連著），等清單出現 Makeblock_LE 再點選`);
+    if (step === '選擇裝置') throw new Error(`清單裡沒有選到裝置（${errText(e)}）。請確認車的電池已打開、藍牙模組的燈在閃（燈恆亮表示已被其他裝置連著），等清單出現 Makeblock_LE 再點選${$('bleAll').checked ? '' : '。如果清單一直是空的，請勾選「藍牙清單顯示所有裝置」再試'}`);
     try { device?.gatt?.connected && device.gatt.disconnect(); } catch {}
     const err = new Error(`藍牙「${step}」這一步失敗：${errText(e)}`);
     throw err;
@@ -413,6 +415,8 @@ async function guarded(fn) {
 }
 $('usb').onclick = () => guarded(connectUSB);
 $('ble').onclick = () => guarded(connectBLE);
+try { $('bleAll').checked = localStorage.getItem('bleAll') === '1'; } catch {}
+$('bleAll').onchange = () => { try { localStorage.setItem('bleAll', $('bleAll').checked ? '1' : '0'); } catch {} };
 $('disc').onclick = disconnect;
 
 // ---------------- PID tuning ----------------
