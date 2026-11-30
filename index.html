@@ -281,7 +281,15 @@ const TX_PRIORITY = ['ffe3', 'fff1', 'ffe1'];
 const RX_PRIORITY = ['ffe2', 'fff4', 'ffe1'];
 
 async function connectBLE() {
-  if (!navigator.bluetooth) throw new Error('此瀏覽器不支援 Web Bluetooth，請用 Chrome 或 Edge');
+  if (!navigator.bluetooth) {
+    // Every browser on iOS (Chrome included) is Safari underneath, and Safari has no Web Bluetooth.
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    throw new Error(ios
+      ? 'iPhone / iPad 上的 Chrome 不支援網頁藍牙（iOS 的所有瀏覽器都用 Safari 核心）。請到 App Store 安裝免費的「Bluefy」，用它打開這個網址'
+      : !window.isSecureContext
+        ? '網頁藍牙只能在 HTTPS 網址使用，請改用 https:// 開頭的網址'
+        : '此瀏覽器不支援網頁藍牙。Android 請用 Chrome（不要在 LINE、微信等 app 內開啟），電腦請用 Chrome 或 Edge');
+  }
   // Phones see dozens of BLE devices nearby, so only list robot-like ones.
   const device = await navigator.bluetooth.requestDevice({
     filters: [{ namePrefix: 'Makeblock' }, { services: [0xffe0] }, { services: [0xfff0] }],
